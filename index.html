@@ -35,7 +35,7 @@
 <body>
   <main class="card">
     <h1>Opret ny aktivitet</h1>
-    <p class="intro">Opret en bookingopgave eller et booket møde på Aktiviteter. Aktiviteten kobles til den valgte virksomhed.</p>
+    <p class="intro">Opret en bookingopgave eller et booket møde på Aktiviteter. Aktiviteten kobles til den valgte virksomhed eller lokalafdeling.</p>
     <div id="renderCheck" style="font-size:11px;opacity:.55;margin-bottom:10px">Formularen er indlæst · afventer monday-forbindelse</div>
 
     <form id="activityForm">
@@ -97,7 +97,7 @@
           </div>
 
           <div>
-            <label>Virksomhed (låst)</label>
+            <label id="sourceLabel">Virksomhed (låst)</label>
             <div id="company" class="readonly loading">Henter…</div>
           </div>
 
@@ -112,7 +112,7 @@
           </div>
 
           <div>
-            <label>Virksomhedens kundechef</label>
+            <label>Kildens kundechef</label>
             <div id="manager" class="readonly">—</div>
           </div>
 
@@ -153,6 +153,8 @@
     }
 
     const COMPANY_BOARD_ID = 5097412516;
+    const LOCAL_BOARD_ID = 5099870632;
+    const LOCAL_COL = { contacts: "board_relation_mma1x2n6", cvr: "text27", manager: "multiple_person_mm343fy8", managerText: "text50", contactName: "text1", contactRole: "text2", contactEmail: "email", contactPhone: "phone", location: "location" };
     const SUBITEM_BOARD_ID = 5099929375;
     const CONTACT_BOARD_ID = 5097412512;
     const ACTIVITY_BOARD_ID = 5097412508;
@@ -201,6 +203,11 @@
 
     const ACTIVITY_COL = {
       account: "board_relation_mm5h6fj",
+      local: "board_relation_mm8t8003",
+      directContactName: "text_mm833434",
+      directContactRole: "text_mm839v5p",
+      directContactEmail: "email_mm835cm0",
+      directContactPhone: "phone_mm83y8dy",
       contacts: "board_relation_mm57yf08",
       type: "activity_type",
       date: "activity_start_time",
@@ -217,6 +224,7 @@
     let sourceItem = null;
     let parentCompany = null;
     let isSubitem = false;
+    let isLocal = false;
     let autoName = "";
     let nameTouched = false;
 
@@ -301,7 +309,7 @@
     }
 
     async function resolveActivityContactIds(parentCols, sourceCols) {
-      const map = isSubitem ? SUBITEM_COL : COMPANY_COL;
+      const map = isLocal ? LOCAL_COL : isSubitem ? SUBITEM_COL : COMPANY_COL;
       const cols = isSubitem ? sourceCols : parentCols;
 
       // 1) En eksisterende Contacts-relation er altid førstevalg.
@@ -347,7 +355,7 @@
       });
 
       if (candidates.length === 1) return [String(candidates[0].id)];
-      if (!candidates.length) return [];
+      if (!candidates.length || isLocal) return [];
 
       // Ved dubletter snævrer vi ind uden at gætte.
       const parentId = String(parentCompany.id);
@@ -486,7 +494,7 @@
           }
         }`, { board: [String(ACTIVITY_BOARD_ID)] });
         const settings = JSON.parse(data?.boards?.[0]?.columns?.[0]?.settings_str || "{}");
-        const labels = Object.values(settings.labels || {}).filter(Boolean);
+        const labels = Object.values(settings.labels || {}).map(value => typeof value === "string" ? value : value?.label).filter(Boolean);
         labels.forEach(label => {
           const option = document.createElement("option");
           option.value = label;
@@ -495,7 +503,7 @@
         });
       } catch (err) {
         console.warn("Kunne ikke hente mødetypelabels", err);
-        ["Virksomhedsmøde", "Medlemsmøde", "Virtuelt virksomhedsmøde", "Virtuelt medlemsmøde", "Telefonmøde", "Medlem 1:1", "Seniormøde", "Drop-in", "Undervisning", "Webinar"].forEach(label => {
+        ["Virksomhedsmøde", "Medlemsmøde", "Virtuelt virksomhedsmøde", "Virtuelt medlemsmøde", "Telefonmøde", "Medlem 1:1", "Seniormøde", "Drop-in", "Undervisning", "Webinar", "Lokalafdeling", "Medlemsmøde lokalafdeling", "Medlem 1:1 lokalafdeling", "Seniormøde lokalafdeling", "Forbund (TR Grunduddannelse)"].forEach(label => {
           const option = document.createElement("option");
           option.value = label;
           option.textContent = label;
@@ -565,6 +573,10 @@
       createMayHaveSucceeded = false;
       submitBtn.disabled = true;
       statusBox.className = "statusbox";
+      sourceItem = null;
+      parentCompany = null;
+      isLocal = false;
+      isSubitem = false;
       const itemId = ctx?.itemId || ctx?.itemIds?.[0];
       if (!itemId) throw new Error("Åbn formularen fra en virksomhed eller et arbejdssted.");
 
@@ -575,6 +587,9 @@
       if (boardId === COMPANY_BOARD_ID) {
         isSubitem = false;
         parentCompany = sourceItem;
+      } else if (boardId === LOCAL_BOARD_ID && !sourceItem.parent_item?.id) {
+        isLocal = true;
+        parentCompany = sourceItem;
       } else if (boardId === SUBITEM_BOARD_ID) {
         isSubitem = true;
         const parentId = sourceItem.parent_item?.id;
@@ -584,30 +599,31 @@
           throw new Error("Hovedvirksomheden kunne ikke findes.");
         }
       } else {
-        throw new Error("Formularen skal åbnes fra Virksomhedsportefølje eller et af dens subitems.");
+        throw new Error("Formularen skal åbnes fra Virksomhedsportefølje, et af dens subitems eller Lokalafdelinger/forbund.");
       }
 
       const parentCols = byId(parentCompany);
       const sourceCols = byId(sourceItem);
 
-      const cvr = safeText(parentCols[COMPANY_COL.cvr]?.text);
+      const cvr = safeText(parentCols[isLocal ? LOCAL_COL.cvr : COMPANY_COL.cvr]?.text);
       const pnumber = isSubitem ? safeText(sourceCols[SUBITEM_COL.pnumber]?.text) : "—";
 
       const managerCol = isSubitem && peoplePayload(sourceCols[SUBITEM_COL.manager])
         ? sourceCols[SUBITEM_COL.manager]
-        : parentCols[COMPANY_COL.manager];
-      const managerText = safeText(managerCol?.text || (isSubitem ? sourceCols[SUBITEM_COL.managerText]?.text : ""));
+        : parentCols[isLocal ? LOCAL_COL.manager : COMPANY_COL.manager];
+      const managerText = safeText(managerCol?.text || (isLocal ? parentCols[LOCAL_COL.managerText]?.text : isSubitem ? sourceCols[SUBITEM_COL.managerText]?.text : ""));
 
-      const contactsCol = isSubitem ? sourceCols[SUBITEM_COL.contacts] : parentCols[COMPANY_COL.contacts];
-      const locationCol = isSubitem ? sourceCols[SUBITEM_COL.location] : parentCols[COMPANY_COL.location];
+      const contactsCol = isSubitem ? sourceCols[SUBITEM_COL.contacts] : parentCols[isLocal ? LOCAL_COL.contacts : COMPANY_COL.contacts];
+      const locationCol = isSubitem ? sourceCols[SUBITEM_COL.location] : parentCols[isLocal ? LOCAL_COL.location : COMPANY_COL.location];
       const relationContactText = relationNames(contactsCol);
       const contactText = relationContactText !== "—"
         ? relationContactText
         : directContactText(
             isSubitem ? sourceCols : parentCols,
-            isSubitem ? SUBITEM_COL : COMPANY_COL
+            isLocal ? LOCAL_COL : isSubitem ? SUBITEM_COL : COMPANY_COL
           );
 
+      el("sourceLabel").textContent = isLocal ? "Forbund/lokalafdeling (låst)" : "Virksomhed (låst)";
       el("company").textContent = parentCompany.name;
       el("company").classList.remove("loading");
       el("cvr").textContent = cvr;
@@ -618,7 +634,8 @@
         Number(person.id) === owner.id && person.kind === "person"
       ));
       // Only preselect when company responsibility unambiguously matches one of the four users.
-      ownerSelect.value = assignedPersons.length === 1 && knownOwners.length === 1 ? knownOwners[0].name : "";
+      const localTextOwners = isLocal && assignedPersons.length === 0 ? ACTIVITY_OWNERS.filter(owner => owner.name.toLowerCase() === String(parentCols[LOCAL_COL.managerText]?.text || "").trim().toLowerCase()) : [];
+      ownerSelect.value = assignedPersons.length === 1 && knownOwners.length === 1 ? knownOwners[0].name : localTextOwners.length === 1 ? localTextOwners[0].name : "";
       el("contacts").textContent = contactText;
       el("address").textContent = locationText(locationCol);
 
@@ -684,7 +701,7 @@
         const sourceCols = byId(sourceItem);
 
         const values = {
-          [ACTIVITY_COL.account]: { item_ids: [Number(parentCompany.id)] },
+          [isLocal ? ACTIVITY_COL.local : ACTIVITY_COL.account]: { item_ids: [Number(parentCompany.id)] },
           [ACTIVITY_COL.activityOwner]: owner
         };
         if (pre) {
@@ -695,7 +712,7 @@
           values[ACTIVITY_COL.status] = { label: activityStatus };
         }
 
-        const cvr = parentCols[COMPANY_COL.cvr]?.text?.trim();
+        const cvr = parentCols[isLocal ? LOCAL_COL.cvr : COMPANY_COL.cvr]?.text?.trim();
         if (cvr) values[ACTIVITY_COL.cvr] = cvr;
 
         if (isSubitem) {
@@ -711,12 +728,28 @@
           personsAndTeams: [{ id: selectedOwner.id, kind: "person" }]
         };
 
+        if (isLocal) {
+          const name = parentCols[LOCAL_COL.contactName]?.text?.trim();
+          const role = parentCols[LOCAL_COL.contactRole]?.text?.trim();
+          const email = parentCols[LOCAL_COL.contactEmail]?.text?.trim();
+          const phone = parentCols[LOCAL_COL.contactPhone]?.text?.trim();
+          if (name) values[ACTIVITY_COL.directContactName] = name;
+          if (role) values[ACTIVITY_COL.directContactRole] = role;
+          if (email) values[ACTIVITY_COL.directContactEmail] = { email, text: email };
+          if (phone) {
+            const raw = parentCols[LOCAL_COL.contactPhone]?.value;
+            try {
+              const parsed = JSON.parse(raw || "{}");
+              if (parsed.phone) values[ACTIVITY_COL.directContactPhone] = { phone: parsed.phone, ...(parsed.countryShortName ? { countryShortName: parsed.countryShortName } : {}) };
+            } catch (_) { /* Do not guess phone country or format. */ }
+          }
+        }
         const contactIds = await resolveActivityContactIds(parentCols, sourceCols);
         if (contactIds.length) {
           values[ACTIVITY_COL.contacts] = { item_ids: contactIds.map(Number) };
         }
 
-        const locationCol = isSubitem ? sourceCols[SUBITEM_COL.location] : parentCols[COMPANY_COL.location];
+        const locationCol = isSubitem ? sourceCols[SUBITEM_COL.location] : parentCols[isLocal ? LOCAL_COL.location : COMPANY_COL.location];
         const location = locationPayload(locationCol);
         if (location) values[ACTIVITY_COL.location] = location;
 
@@ -750,7 +783,7 @@
         createSucceeded = true;
         createMayHaveSucceeded = false;
 
-        await preserveAndLink(
+        if (!isLocal) await preserveAndLink(
           COMPANY_BOARD_ID,
           parentCompany.id,
           COMPANY_COL.activities,
@@ -768,7 +801,7 @@
           );
         }
 
-        showStatus(`${pre ? "Bookingopgaven" : "Mødet"} “${created.name}” er oprettet${isSubitem ? " på arbejdsstedet og hovedvirksomheden" : " på virksomheden"}.`, true);
+        showStatus(`${pre ? "Bookingopgaven" : "Mødet"} “${created.name}” er oprettet${isSubitem ? " på arbejdsstedet og hovedvirksomheden" : isLocal ? " på lokalafdelingen" : " på virksomheden"}.`, true);
         nameTouched = false;
         refreshAutoName(true);
       } catch (err) {
