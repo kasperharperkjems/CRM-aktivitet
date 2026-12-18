@@ -35,7 +35,7 @@
 <body>
   <main class="card">
     <h1>Opret ny aktivitet</h1>
-    <p class="intro">Opret en bookingopgave eller et booket møde på Aktiviteter. Aktiviteten kobles til den valgte virksomhed.</p>
+    <p class="intro">Opret en bookingopgave eller et booket møde på Aktiviteter. Aktiviteten kobles til den valgte virksomhed, lokalafdeling eller det valgte forbund.</p>
     <div id="renderCheck" style="font-size:11px;opacity:.55;margin-bottom:10px">Formularen er indlæst · afventer monday-forbindelse</div>
 
     <form id="activityForm">
@@ -68,7 +68,7 @@
           <select id="activityOwner" required>
             <option value="">– Vælg hvem der skal udføre aktiviteten –</option>
           </select>
-          <div class="hint">Kan være en anden end virksomhedens kundechef. Bruges til de personlige aktivitetsdashboards.</div>
+          <div class="hint">Kan være en anden end den registrerede kundechef. Bruges til de personlige aktivitetsdashboards.</div>
         </div>
 
         <div id="typeWrap">
@@ -97,7 +97,7 @@
           </div>
 
           <div>
-            <label>Virksomhed (låst)</label>
+            <label id="sourceNameLabel">Virksomhed (låst)</label>
             <div id="company" class="readonly loading">Henter…</div>
           </div>
 
@@ -106,20 +106,20 @@
             <div id="cvr" class="readonly">—</div>
           </div>
 
-          <div>
+          <div id="pnumberWrap">
             <label>P-nummer</label>
             <div id="pnumber" class="readonly">—</div>
           </div>
 
           <div>
-            <label>Virksomhedens kundechef</label>
+            <label id="sourceManagerLabel">Virksomhedens kundechef</label>
             <div id="manager" class="readonly">—</div>
           </div>
 
           <div class="full">
             <label>Kontakter</label>
             <div id="contacts" class="readonly multiline">—</div>
-            <div class="hint">Vises som kontekst fra virksomheden/arbejdsstedet og ændres ikke her.</div>
+            <div class="hint">Vises som kontekst fra det valgte element og ændres ikke her.</div>
           </div>
 
           <div class="full">
@@ -155,6 +155,7 @@
     const COMPANY_BOARD_ID = 5097412516;
     const SUBITEM_BOARD_ID = 5099929375;
     const CONTACT_BOARD_ID = 5097412512;
+    const LOCAL_DEPARTMENT_BOARD_ID = 5099870632;
     const ACTIVITY_BOARD_ID = 5097412508;
     const PILOT_DRY_RUN = false; // Release candidate. Actual writes require deliberate form submission.
     const ACTIVITY_GROUP_ID = "topics";
@@ -192,6 +193,19 @@
       activities: "board_relation_mm5hnqk9"
     };
 
+    // Lokalafdelinger/forbund er et selvstændigt CRM-board, ikke en Account.
+    const LOCAL_DEPARTMENT_COL = {
+      cvr: "text27",
+      managerText: "text50",
+      contacts: "board_relation_mma1x2n6",
+      contactName: "text1",
+      contactRole: "text2",
+      contactPhone: "phone",
+      contactEmail: "email",
+      location: "location",
+      addressText: "text_mm0m3s6s"
+    };
+
     const CONTACT_COL = {
       email: "contact_email",
       account: "contact_account",
@@ -201,6 +215,7 @@
 
     const ACTIVITY_COL = {
       account: "board_relation_mm5h6fj",
+      localDepartment: "board_relation_mm8t8003",
       contacts: "board_relation_mm57yf08",
       type: "activity_type",
       date: "activity_start_time",
@@ -217,6 +232,7 @@
     let sourceItem = null;
     let parentCompany = null;
     let isSubitem = false;
+    let isLocalDepartment = false;
     let autoName = "";
     let nameTouched = false;
 
@@ -301,7 +317,7 @@
     }
 
     async function resolveActivityContactIds(parentCols, sourceCols) {
-      const map = isSubitem ? SUBITEM_COL : COMPANY_COL;
+      const map = isLocalDepartment ? LOCAL_DEPARTMENT_COL : isSubitem ? SUBITEM_COL : COMPANY_COL;
       const cols = isSubitem ? sourceCols : parentCols;
 
       // 1) En eksisterende Contacts-relation er altid førstevalg.
@@ -348,6 +364,8 @@
 
       if (candidates.length === 1) return [String(candidates[0].id)];
       if (!candidates.length) return [];
+      // A local department is not an Account. Do not disambiguate by company ID.
+      if (isLocalDepartment) return [];
 
       // Ved dubletter snævrer vi ind uden at gætte.
       const parentId = String(parentCompany.id);
@@ -486,7 +504,9 @@
           }
         }`, { board: [String(ACTIVITY_BOARD_ID)] });
         const settings = JSON.parse(data?.boards?.[0]?.columns?.[0]?.settings_str || "{}");
-        const labels = Object.values(settings.labels || {}).filter(Boolean);
+        const labels = Object.values(settings.labels || {}).map(value =>
+          typeof value === "string" ? value : value?.label
+        ).filter(Boolean);
         labels.forEach(label => {
           const option = document.createElement("option");
           option.value = label;
@@ -495,7 +515,7 @@
         });
       } catch (err) {
         console.warn("Kunne ikke hente mødetypelabels", err);
-        ["Virksomhedsmøde", "Medlemsmøde", "Virtuelt virksomhedsmøde", "Virtuelt medlemsmøde", "Telefonmøde", "Medlem 1:1", "Seniormøde", "Drop-in", "Undervisning", "Webinar"].forEach(label => {
+        ["Virksomhedsmøde", "Medlemsmøde", "Virtuelt virksomhedsmøde", "Virtuelt medlemsmøde", "Telefonmøde", "Medlem 1:1", "Seniormøde", "Drop-in", "Undervisning", "Webinar", "Lokalafdeling", "Forbund (TR Grunduddannelse)", "Medlem 1:1 lokalafdeling", "Medlemsmøde lokalafdeling", "Seniormøde lokalafdeling", "Kongres", "Seniorseminar", "Konference"].forEach(label => {
           const option = document.createElement("option");
           option.value = label;
           option.textContent = label;
@@ -566,7 +586,11 @@
       submitBtn.disabled = true;
       statusBox.className = "statusbox";
       const itemId = ctx?.itemId || ctx?.itemIds?.[0];
-      if (!itemId) throw new Error("Åbn formularen fra en virksomhed eller et arbejdssted.");
+      sourceItem = null;
+      parentCompany = null;
+      isSubitem = false;
+      isLocalDepartment = false;
+      if (!itemId) throw new Error("Åbn formularen fra en virksomhed, et arbejdssted eller en lokalafdeling/et forbund.");
 
       sourceItem = await loadItem(itemId);
       if (!sourceItem) throw new Error("Elementet kunne ikke findes.");
@@ -574,6 +598,9 @@
       const boardId = Number(sourceItem.board?.id);
       if (boardId === COMPANY_BOARD_ID) {
         isSubitem = false;
+        parentCompany = sourceItem;
+      } else if (boardId === LOCAL_DEPARTMENT_BOARD_ID) {
+        isLocalDepartment = true;
         parentCompany = sourceItem;
       } else if (boardId === SUBITEM_BOARD_ID) {
         isSubitem = true;
@@ -584,30 +611,37 @@
           throw new Error("Hovedvirksomheden kunne ikke findes.");
         }
       } else {
-        throw new Error("Formularen skal åbnes fra Virksomhedsportefølje eller et af dens subitems.");
+        throw new Error("Formularen skal åbnes fra Virksomhedsportefølje, et af dens arbejdssteder eller Lokalafdelinger/forbund.");
       }
 
       const parentCols = byId(parentCompany);
       const sourceCols = byId(sourceItem);
 
-      const cvr = safeText(parentCols[COMPANY_COL.cvr]?.text);
+      const parentMap = isLocalDepartment ? LOCAL_DEPARTMENT_COL : COMPANY_COL;
+      const sourceMap = isSubitem ? SUBITEM_COL : parentMap;
+      const cvr = safeText(parentCols[parentMap.cvr]?.text);
       const pnumber = isSubitem ? safeText(sourceCols[SUBITEM_COL.pnumber]?.text) : "—";
 
       const managerCol = isSubitem && peoplePayload(sourceCols[SUBITEM_COL.manager])
         ? sourceCols[SUBITEM_COL.manager]
         : parentCols[COMPANY_COL.manager];
-      const managerText = safeText(managerCol?.text || (isSubitem ? sourceCols[SUBITEM_COL.managerText]?.text : ""));
+      const managerText = isLocalDepartment
+        ? safeText(parentCols[LOCAL_DEPARTMENT_COL.managerText]?.text)
+        : safeText(managerCol?.text || (isSubitem ? sourceCols[SUBITEM_COL.managerText]?.text : ""));
 
-      const contactsCol = isSubitem ? sourceCols[SUBITEM_COL.contacts] : parentCols[COMPANY_COL.contacts];
-      const locationCol = isSubitem ? sourceCols[SUBITEM_COL.location] : parentCols[COMPANY_COL.location];
+      const contactsCol = sourceCols[sourceMap.contacts];
+      const locationCol = sourceCols[sourceMap.location];
       const relationContactText = relationNames(contactsCol);
       const contactText = relationContactText !== "—"
         ? relationContactText
         : directContactText(
             isSubitem ? sourceCols : parentCols,
-            isSubitem ? SUBITEM_COL : COMPANY_COL
+            sourceMap
           );
 
+      el("sourceNameLabel").textContent = isLocalDepartment ? "Lokalafdeling/forbund (låst)" : "Virksomhed (låst)";
+      el("sourceManagerLabel").textContent = isLocalDepartment ? "Lokalafdelingens/forbundets kundechef" : "Virksomhedens kundechef";
+      el("pnumberWrap").style.display = isLocalDepartment ? "none" : "block";
       el("company").textContent = parentCompany.name;
       el("company").classList.remove("loading");
       el("cvr").textContent = cvr;
@@ -618,9 +652,15 @@
         Number(person.id) === owner.id && person.kind === "person"
       ));
       // Only preselect when company responsibility unambiguously matches one of the four users.
-      ownerSelect.value = assignedPersons.length === 1 && knownOwners.length === 1 ? knownOwners[0].name : "";
+      ownerSelect.value = isLocalDepartment
+        ? (ACTIVITY_OWNERS.find(owner => owner.name.toLowerCase() === managerText.toLowerCase())?.name || "")
+        : (assignedPersons.length === 1 && knownOwners.length === 1 ? knownOwners[0].name : "");
       el("contacts").textContent = contactText;
       el("address").textContent = locationText(locationCol);
+      if (isLocalDepartment && !locationPayload(locationCol)) {
+        const addressText = locationCol?.address || locationCol?.text || sourceCols[LOCAL_DEPARTMENT_COL.addressText]?.text;
+        el("address").textContent = `${safeText(addressText)}\nKortplacering mangler – adressen kan ikke overføres automatisk.`;
+      }
 
       if (isSubitem) {
         el("workplaceWrap").style.display = "block";
@@ -684,7 +724,7 @@
         const sourceCols = byId(sourceItem);
 
         const values = {
-          [ACTIVITY_COL.account]: { item_ids: [Number(parentCompany.id)] },
+          [isLocalDepartment ? ACTIVITY_COL.localDepartment : ACTIVITY_COL.account]: { item_ids: [Number(parentCompany.id)] },
           [ACTIVITY_COL.activityOwner]: owner
         };
         if (pre) {
@@ -695,7 +735,9 @@
           values[ACTIVITY_COL.status] = { label: activityStatus };
         }
 
-        const cvr = parentCols[COMPANY_COL.cvr]?.text?.trim();
+        const parentMap = isLocalDepartment ? LOCAL_DEPARTMENT_COL : COMPANY_COL;
+        const sourceMap = isSubitem ? SUBITEM_COL : parentMap;
+        const cvr = parentCols[parentMap.cvr]?.text?.trim();
         if (cvr) values[ACTIVITY_COL.cvr] = cvr;
 
         if (isSubitem) {
@@ -716,7 +758,7 @@
           values[ACTIVITY_COL.contacts] = { item_ids: contactIds.map(Number) };
         }
 
-        const locationCol = isSubitem ? sourceCols[SUBITEM_COL.location] : parentCols[COMPANY_COL.location];
+        const locationCol = sourceCols[sourceMap.location];
         const location = locationPayload(locationCol);
         if (location) values[ACTIVITY_COL.location] = location;
 
@@ -726,9 +768,9 @@
           const stage = pre ? bookingStage : "Booket møde";
           const groupName = pre ? "Bookingopgaver (endnu ikke booket)" : "Kommende møder";
           const companyName = parentCompany.name;
-          const existingActivities = relationIds(parentCols[COMPANY_COL.activities]).length;
-          const workplace = isSubitem ? `Arbejdssted: ${sourceItem.name}; P-nummer: ${values[ACTIVITY_COL.pnumber] || "mangler"}.` : "Hovedvirksomhed.";
-          showStatus(`PILOT: Fuld skrivebeskyttet Item View-kontrol bestået for “${activityName}”. Status: ${stage}. Ansvarlig og fremtidig notifikationsmodtager: ${owner}. Virksomhedsrelation: ${companyName} (item ${parentCompany.id}; CVR ${cvr || "mangler"}). ${workplace} Kontakter klar til tilknytning: ${contactIds.length}. Eksisterende virksomhedsaktiviteter: ${existingActivities}. Målgruppe på Aktiviteter: ${groupName}. Lokation: ${location ? "ja" : "ikke udfyldt"}. Ingen aktivitet eller relation er oprettet eller ændret i monday.`, true);
+          const existingActivities = isLocalDepartment ? "ikke tilgængelig (envejsrelation)" : relationIds(parentCols[COMPANY_COL.activities]).length;
+          const workplace = isSubitem ? `Arbejdssted: ${sourceItem.name}; P-nummer: ${values[ACTIVITY_COL.pnumber] || "mangler"}.` : isLocalDepartment ? "Lokalafdeling/forbund." : "Hovedvirksomhed.";
+          showStatus(`PILOT: Fuld skrivebeskyttet Item View-kontrol bestået for “${activityName}”. Status: ${stage}. Ansvarlig og fremtidig notifikationsmodtager: ${owner}. ${isLocalDepartment ? "Forbund/lokalafdeling" : "Virksomhedsrelation"}: ${companyName} (item ${parentCompany.id}; CVR ${cvr || "mangler"}). ${workplace} Kontakter klar til tilknytning: ${contactIds.length}. Eksisterende virksomhedsaktiviteter: ${existingActivities}. Målgruppe på Aktiviteter: ${groupName}. Lokation: ${location ? "ja" : "ikke udfyldt"}. Ingen aktivitet eller relation er oprettet eller ændret i monday.`, true);
           return;
         }
 
@@ -750,7 +792,9 @@
         createSucceeded = true;
         createMayHaveSucceeded = false;
 
-        await preserveAndLink(
+        // The local-department relation on Aktiviteter is intentionally one-way.
+        // Never write a local item ID into the company Account relation or company board.
+        if (!isLocalDepartment) await preserveAndLink(
           COMPANY_BOARD_ID,
           parentCompany.id,
           COMPANY_COL.activities,
@@ -768,13 +812,23 @@
           );
         }
 
-        showStatus(`${pre ? "Bookingopgaven" : "Mødet"} “${created.name}” er oprettet${isSubitem ? " på arbejdsstedet og hovedvirksomheden" : " på virksomheden"}.`, true);
+        if (isLocalDepartment) {
+          const saved = await loadItem(created.id);
+          const savedCols = byId(saved);
+          if (Number(saved?.board?.id) !== ACTIVITY_BOARD_ID ||
+              !relationIds(savedCols[ACTIVITY_COL.localDepartment]).includes(String(parentCompany.id)) ||
+              relationIds(savedCols[ACTIVITY_COL.account]).length) {
+            throw new Error("Forbund/lokalafdeling-relationen kunne ikke bekræftes. Kontrollér aktiviteten på Aktiviteter.");
+          }
+        }
+
+        showStatus(`${pre ? "Bookingopgaven" : "Mødet"} “${created.name}” er oprettet${isSubitem ? " på arbejdsstedet og hovedvirksomheden" : isLocalDepartment ? " på Aktiviteter med relation til lokalafdelingen/forbundet" : " på virksomheden"}.`, true);
         nameTouched = false;
         refreshAutoName(true);
       } catch (err) {
         console.error(err);
         if (created?.id) {
-          showStatus(`Aktiviteten (ID ${created.id}) ER oprettet, men tilbagelinkningen fejlede: ${err.message}. Opret den ikke igen; kontroller relationerne i monday.`, false);
+          showStatus(`Aktiviteten (ID ${created.id}) ER oprettet, men efterkontrollen fejlede: ${err.message}. Opret den ikke igen; kontroller relationerne i monday.`, false);
         } else if (createMayHaveSucceeded) {
           const graphqlValidation = /graphql validation errors|graphql.validation.failed/i.test(err.message || "") ||
             err.graphqlErrors?.some(e => /validation/i.test(String(e.extensions?.code || e.message || "")));
